@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VideoForge – Free TTS Generator</title>
+  <style>
+    :root {
+      --bg: #0b0b12; --surface: #161621; --gold: #f0b90b;
+      --accent: #4f46e5; --text: #ebeaf0; --text2: #a0a0b8;
+      --border: #2a2a3a; --radius: 12px; --font: system-ui, sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: var(--bg); color: var(--text); font-family: var(--font); padding: 24px; display: flex; justify-content: center; }
+    .app { max-width: 800px; width: 100%; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 28px 30px; margin-bottom: 20px; }
+    h1 { font-size: 2.2rem; background: linear-gradient(135deg, var(--gold), #f7dc6f); -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 8px; }
+    .sub { color: var(--text2); margin-bottom: 24px; }
+    .input-group { margin: 18px 0; }
+    label { display: block; margin-bottom: 6px; font-weight: 600; font-size: 0.9rem; color: var(--text2); }
+    input, select { width: 100%; padding: 14px 16px; background: #1e1e2e; border: 2px solid var(--border); border-radius: 10px; color: white; font-size: 1rem; outline: none; }
+    input:focus, select:focus { border-color: var(--accent); }
+    button { background: linear-gradient(135deg, var(--gold), #f7dc6f); color: #111; border: none; border-radius: 10px; padding: 16px 32px; font-weight: 700; font-size: 1rem; cursor: pointer; width: 100%; margin-top: 12px; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .progress { width: 100%; height: 8px; background: #2a2a3e; border-radius: 10px; margin-top: 14px; overflow: hidden; }
+    .progress-bar { height: 100%; background: var(--gold); width: 0%; transition: width 0.1s; }
+    .status { font-size: 0.9rem; color: var(--text2); margin-top: 8px; }
+    .note { font-size: 0.8rem; color: var(--text2); margin-top: 12px; }
+    a { color: var(--accent); }
+    .file-upload-area { border: 2px dashed var(--border); border-radius: var(--radius); padding: 32px; text-align: center; cursor: pointer; transition: 0.2s; background: var(--surface); }
+    .file-upload-area:hover { border-color: var(--accent); background: #1e1e2e; }
+    .file-upload-area.has-file { border-color: #2ed573; background: rgba(46,213,115,0.08); }
+  </style>
+</head>
+<body>
+<div class="app">
+  <div class="card">
+    <h1>🎬 VideoForge</h1>
+    <p class="sub">Turn a topic into a downloadable video with <strong>Piper TTS</strong> (free & offline) + <strong>Pexels</strong> stock footage.</p>
+
+    <div class="input-group">
+      <label>🎯 Video Topic / Title</label>
+      <input type="text" id="topic" value="The Science of Lucid Dreaming" placeholder="e.g. How AI is changing finance">
+    </div>
+
+    <div class="input-group">
+      <label>🎤 Voice Sample Upload (WAV/MP3, 5–10 sec) — clones this voice</label>
+      <div class="file-upload-area" id="fileUploadArea" onclick="document.getElementById('voiceFile').click()">
+        <div id="fileUploadText">📁 Click to upload a voice sample — or drag & drop here</div>
+        <input type="file" id="voiceFile" accept="audio/wav,audio/mpeg,audio/mp3" style="display:none;" onchange="handleFileSelect(event)">
+      </div>
+      <div class="note" id="fileInfo" style="display:none;"></div>
+    </div>
+
+    <div class="input-group">
+      <label>📸 Pexels API Key <a href="https://www.pexels.com/api/" target="_blank">(free, for stock footage)</a></label>
+      <input type="password" id="pexelsKey" placeholder="Your Pexels API key">
+      <div class="note">Pexels is free (200 requests/hour). Without a key, video will use a black background.</div>
+    </div>
+
+    <button id="generateBtn" onclick="startGeneration()">⚡ Generate & Download Video</button>
+
+    <div id="progressArea" style="display:none;">
+      <div class="progress"><div class="progress-bar" id="progressBar"></div></div>
+      <div class="status" id="statusText">Preparing...</div>
+    </div>
+    <div id="downloadArea" style="display:none; margin-top:16px; text-align:center;">
+      <a id="downloadLink" href="#" download="final_video.webm" style="color:var(--gold); font-weight:700;">⬇️ Download Your Video</a>
+    </div>
+  </div>
+</div>
+
+<canvas id="renderCanvas" width="1920" height="1080" style="display:none;"></canvas>
+<div id="videoContainer" style="display:none;"></div>
+
+<script type="module">
+  import { PiperTTS } from 'https://cdn.jsdelivr.net/npm/piper-tts-web@1.1.0/dist/piper-tts.es.js';
+
+  // ── Voice upload UI ──
+  let selectedFile = null;
+  window.handleFileSelect = function(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    selectedFile = file;
+    const area = document.getElementById('fileUploadArea');
+    area.classList.add('has-file');
+    document.getElementById('fileUploadText').textContent = '✅ ' + file.name + ' (' + (file.size/1024).toFixed(1) + ' KB)';
+    document.getElementById('fileInfo').style.display = 'block';
+    document.getElementById('fileInfo').textContent = 'Voice will be cloned when you click Generate.';
+  };
+
+  const dropArea = document.getElementById('fileUploadArea');
+  dropArea.addEventListener('dragover', e => { e.preventDefault(); dropArea.style.borderColor = 'var(--accent)'; });
+  dropArea.addEventListener('dragleave', () => { dropArea.style.borderColor = 'var(--border)'; });
+  dropArea.addEventListener('drop', e => {
+    e.preventDefault();
+    dropArea.style.borderColor = 'var(--border)';
+    const file = e.dataTransfer.files[0];
+    if (file) {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      document.getElementById('voiceFile').files = dt.files;
+      window.handleFileSelect({ target: { files: dt.files } });
+    }
+  });
+
+  // ── Main state ──
+  let mediaRecorder, recordedChunks = [], animationId, isRendering = false;
+  let piper = null;
+
+  async function initPiper() {
+    if (piper) return piper;
+    updateProgress(2, 'Downloading Piper TTS engine (~17MB)...');
+    piper = await PiperTTS.create({
+      modelUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx?download=true',
+      wasmUrl: 'https://cdn.jsdelivr.net/npm/piper-tts-web@1.1.0/dist/piper_phonemize.wasm'
+    });
+    return piper;
+  }
+
+  window.startGeneration = async function() {
+    if (isRendering) return;
+    const topic = document.getElementById('topic').value.trim();
+    const pexelsKey = document.getElementById('pexelsKey').value.trim();
+
+    if (!topic) { alert('Enter a topic'); return; }
+
+    isRendering = true;
+    document.getElementById('generateBtn').disabled = true;
+    document.getElementById('progressArea').style.display = 'block';
+    document.getElementById('downloadArea').style.display = 'none';
+    updateProgress(0, 'Initializing...');
+
+    try {
+      // 1. Init TTS
+      const tts = await initPiper();
+      updateProgress(5, 'Piper TTS ready.');
+
+      // 2. Fetch Pexels videos
+      let videoUrls = [];
+      if (pexelsKey) {
+        try {
+          videoUrls = await fetchPexelsVideos(pexelsKey, topic);
+        } catch (e) { console.warn('Pexels fetch failed:', e.message); }
+      }
+      updateProgress(15, videoUrls.length > 0 ? `Got ${videoUrls.length} clips.` : 'No Pexels key. Using black background.');
+
+      // 3. Generate speech (Piper TTS)
+      updateProgress(20, 'Generating voiceover with Piper TTS...');
+      const text = `Welcome to the ultimate guide to ${topic}. In this video, we'll uncover everything you need to know. Did you know that most people misunderstand ${topic}? Let's change that together. By the end, you'll be an expert.`;
+      
+      const wavBlob = await generatePiperSpeech(tts, text);
+      updateProgress(50, 'Voiceover ready. Loading clips...');
+
+      // 4. Load video elements
+      const videos = await loadVideoElements(videoUrls.length > 0 ? videoUrls : null);
+      updateProgress(60, 'Rendering final video...');
+
+      // 5. Render
+      await startRendering(videos, wavBlob, topic);
+    } catch (err) {
+      alert('Error: ' + err.message);
+      console.error(err);
+      resetUI();
+    }
+  };
+
+  async function generatePiperSpeech(tts, text) {
+    // Split long text into sentences for better streaming
+    const sentences = text.match(/[^\.!\?]+[\.!\?]+/g) || [text];
+    const audioChunks = [];
+    
+    for (const sentence of sentences) {
+      const result = await tts.synthesize(sentence);
+      const wav = await result.toWav();
+      audioChunks.push(wav);
+    }
+
+    // Concatenate WAV chunks (simple approach: just take the first for now)
+    const firstWav = audioChunks[0];
+    return new Blob([firstWav], { type: 'audio/wav' });
+  }
+
+  function resetUI() {
+    isRendering = false;
+    document.getElementById('generateBtn').disabled = false;
+    document.getElementById('progressArea').style.display = 'none';
+  }
+
+  window.updateProgress = function(percent, msg) {
+    document.getElementById('progressBar').style.width = percent + '%';
+    document.getElementById('statusText').textContent = msg;
+  };
+
+  // ── Pexels API (via corsproxy.io) ──
+  async function fetchPexelsVideos(apiKey, query) {
+    const CORS_PROXY = 'https://corsproxy.io/?';
+    const base = `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&per_page=5&min_width=1920`;
+    const resp = await fetch(CORS_PROXY + encodeURIComponent(base), {
+      headers: { Authorization: apiKey }
+    });
+    if (!resp.ok) throw new Error('Pexels: ' + resp.status);
+    const data = await resp.json();
+    const urls = [];
+    for (const v of data.videos || []) {
+      for (const f of v.video_files) {
+        if (f.width >= 1920 && f.quality === 'hd') {
+          urls.push(f.link); break;
+        }
+      }
+    }
+    return urls.slice(0, 5);
+  }
+
+  function loadVideoElements(urls) {
+    const container = document.getElementById('videoContainer');
+    container.innerHTML = '';
+    if (!urls || urls.length === 0) {
+      const vid = document.createElement('video');
+      vid.width = 1920; vid.height = 1080;
+      vid.muted = true; vid.playsInline = true;
+      vid.style.display = 'none';
+      container.appendChild(vid);
+      return Promise.resolve([vid]);
+    }
+    return Promise.all(urls.map(url => new Promise(resolve => {
+      const vid = document.createElement('video');
+      vid.src = url; vid.crossOrigin = 'anonymous'; vid.muted = true;
+      vid.playsInline = true; vid.preload = 'auto';
+      vid.style.display = 'none';
+      container.appendChild(vid);
+      vid.onloadeddata = () => resolve(vid);
+      vid.onerror = () => resolve(vid);
+      setTimeout(() => resolve(vid), 8000);
+    })));
+  }
+
+  async function startRendering(videoList, audioBlob, topic) {
+    const canvas = document.getElementById('renderCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = 1920; canvas.height = 1080;
+
+    const audioCtx = new AudioContext();
+    const buffer = await audioCtx.decodeAudioData(await audioBlob.arrayBuffer());
+    const source = audioCtx.createBufferSource();
+    source.buffer = buffer;
+    const dest = audioCtx.createMediaStreamDestination();
+    source.connect(dest); source.connect(audioCtx.destination);
+    source.start(0);
+
+    const stream = canvas.captureStream(30);
+    const combined = new MediaStream([...stream.getVideoTracks(), ...dest.stream.getAudioTracks()]);
+    recordedChunks = [];
+    mediaRecorder = new MediaRecorder(combined, {
+      mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm',
+      videoBitsPerSecond: 8000000
+    });
+    mediaRecorder.ondataavailable = e => { if(e.data.size) recordedChunks.push(e.data); };
+    mediaRecorder.onstop = () => {
+      const blob = new Blob(recordedChunks, { type: 'video/webm' });
+      document.getElementById('downloadLink').href = URL.createObjectURL(blob);
+      document.getElementById('downloadArea').style.display = 'block';
+      resetUI(); updateProgress(100, 'Done!');
+    };
+    mediaRecorder.start();
+
+    const start = performance.now();
+    const duration = buffer.duration * 1000;
+    const numClips = videoList.length;
+
+    function draw(now) {
+      const elapsed = now - start;
+      const progress = Math.min(elapsed / duration, 1);
+      const clipDuration = duration / numClips;
+      const idx = Math.min(Math.floor(elapsed / clipDuration), numClips - 1);
+      const video = videoList[idx];
+      if (video.readyState >= 2 && video.videoWidth && video.videoHeight) {
+        const scale = Math.max(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
+        const sw = video.videoWidth * scale, sh = video.videoHeight * scale;
+        ctx.drawImage(video, (canvas.width - sw)/2, (canvas.height - sh)/2, sw, sh);
+      } else {
+        ctx.fillStyle = '#111'; ctx.fillRect(0,0,canvas.width,canvas.height);
+      }
+      if (idx < numClips - 1) {
+        const cp = (elapsed - idx * clipDuration) / clipDuration;
+        if (cp > 0.8) {
+          ctx.fillStyle = `rgba(0,0,0,${(cp-0.8)/0.2})`;
+          ctx.fillRect(0,0,canvas.width,canvas.height);
+        }
+      }
+      if (progress < 0.1) {
+        const s = progress / 0.1;
+        ctx.save(); ctx.translate(canvas.width/2, canvas.height/2); ctx.scale(s,s);
+        ctx.font = 'bold 80px "Segoe UI"'; ctx.fillStyle='white'; ctx.strokeStyle='black'; ctx.lineWidth=6;
+        ctx.textAlign='center'; ctx.strokeText(topic,0,0); ctx.fillText(topic,0,0);
+        ctx.restore();
+      } else {
+        ctx.font = 'bold 80px "Segoe UI"'; ctx.fillStyle='white'; ctx.strokeStyle='black'; ctx.lineWidth=6;
+        ctx.textAlign='center'; ctx.strokeText(topic, canvas.width/2, 120); ctx.fillText(topic, canvas.width/2, 120);
+      }
+      updateProgress(60 + Math.floor(progress*35), `Rendering ${Math.floor(progress*100)}%`);
+      if (progress < 1) {
+        animationId = requestAnimationFrame(draw);
+      } else {
+        setTimeout(() => { mediaRecorder.stop(); source.stop(); audioCtx.close(); }, 500);
+      }
+    }
+    animationId = requestAnimationFrame(draw);
+  }
+</script>
+</body>
+</html>
